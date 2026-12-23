@@ -8,6 +8,8 @@ import uuid
 from google.cloud import bigquery
 from google.oauth2 import service_account
 
+from .retrieval_mode import IVF_MIN_ROWS, select_search_mode
+
 
 class BigQueryVectorStore:
     """
@@ -131,9 +133,14 @@ class BigQueryVectorStore:
             List of dicts: {id, content, source, metadata, distance}
             Ordered by ascending cosine distance (closer = more relevant).
         """
-        # BigQuery expects the query embedding as a subquery returning the same
-        # column name as the indexed field.
+        mode = select_search_mode(row_count=self.count_documents())
+        use_brute_force = mode == "exact"
         embedding_literal = json.dumps(query_embedding)
+        options_clause = (
+            "options => '{\"use_brute_force\": true}'"
+            if use_brute_force
+            else f"options => '{{\"fraction_lists_to_search\": 0.05}}'"
+        )
         query = f"""
         SELECT
             base.id,
@@ -147,10 +154,12 @@ class BigQueryVectorStore:
                 'embedding',
                 (SELECT {embedding_literal} AS embedding),
                 top_k          => {top_k},
-                distance_type  => 'COSINE'
+                distance_type  => 'COSINE',
+                {options_clause}
             )
         ORDER BY distance ASC
         """
+        _ = IVF_MIN_ROWS
         results = self.client.query(query).result()
         return [
             {

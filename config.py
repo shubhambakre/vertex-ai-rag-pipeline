@@ -19,6 +19,7 @@ class Config:
     bq_location: str
     credentials_path: str | None
     top_k: int
+    model_name: str = "gemini-2.5-flash"
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -37,4 +38,5 @@ class Config:
             bq_location=os.getenv("BQ_LOCATION", "US"),
             credentials_path=os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
             top_k=int(os.getenv("RAG_TOP_K", "5")),
+            model_name=os.getenv("MODEL_NAME", "gemini-2.5-flash"),
         )

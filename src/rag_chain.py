@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
+
 import vertexai
-from vertexai.generative_models import GenerativeModel, GenerationConfig
+from vertexai.generative_models import GenerationConfig, GenerativeModel
 
 from .embedder import VertexAIEmbedder
 from .vector_store import BigQueryVectorStore
@@ -33,7 +35,7 @@ class RAGChain:
     End-to-end RAG pipeline:
       1. Embed the user query (Vertex AI text-embedding-004)
       2. Retrieve top-k semantically similar chunks (BigQuery VECTOR_SEARCH)
-      3. Generate a grounded answer (Gemini 1.5 Pro)
+      3. Generate a grounded answer (configurable MODEL_NAME, default gemini-2.5-flash)
     """
 
     def __init__(
@@ -42,7 +44,7 @@ class RAGChain:
         vector_store: BigQueryVectorStore,
         project_id: str,
         location: str = "us-central1",
-        model_name: str = "gemini-1.5-pro",
+        model_name: str | None = None,
         top_k: int = 5,
         temperature: float = 0.0,
     ):
@@ -52,16 +54,18 @@ class RAGChain:
             vector_store: Initialised BigQueryVectorStore instance.
             project_id: GCP project ID (for Vertex AI generation).
             location: Vertex AI region.
-            model_name: Gemini model to use for answer generation.
+            model_name: Gemini model ID (defaults to MODEL_NAME env var or gemini-2.5-flash).
             top_k: Number of chunks to retrieve per query.
             temperature: Generation temperature (0.0 = deterministic).
         """
+        resolved_model = model_name or os.environ.get("MODEL_NAME", "gemini-2.5-flash")
+        self.model_name = resolved_model
         vertexai.init(project=project_id, location=location)
         self.embedder = embedder
         self.vector_store = vector_store
         self.top_k = top_k
         self.model = GenerativeModel(
-            model_name,
+            resolved_model,
             system_instruction=_SYSTEM_PROMPT,
         )
         self.generation_config = GenerationConfig(
