@@ -34,7 +34,7 @@ class RAGChain:
     """
     End-to-end RAG pipeline:
       1. Embed the user query (Vertex AI text-embedding-004)
-      2. Retrieve top-k semantically similar chunks (BigQuery VECTOR_SEARCH)
+      2. Retrieve top-k chunks (Hybrid RRF / parameterized BigQuery VECTOR_SEARCH)
       3. Generate a grounded answer (configurable MODEL_NAME, default gemini-2.5-flash)
     """
 
@@ -48,16 +48,6 @@ class RAGChain:
         top_k: int = 5,
         temperature: float = 0.0,
     ):
-        """
-        Args:
-            embedder: Initialised VertexAIEmbedder instance.
-            vector_store: Initialised BigQueryVectorStore instance.
-            project_id: GCP project ID (for Vertex AI generation).
-            location: Vertex AI region.
-            model_name: Gemini model ID (defaults to MODEL_NAME env var or gemini-2.5-flash).
-            top_k: Number of chunks to retrieve per query.
-            temperature: Generation temperature (0.0 = deterministic).
-        """
         resolved_model = model_name or os.environ.get("MODEL_NAME", "gemini-2.5-flash")
         self.model_name = resolved_model
         vertexai.init(project=project_id, location=location)
@@ -75,9 +65,15 @@ class RAGChain:
 
     # ── Core steps ────────────────────────────────────────────────────────────
 
-    def retrieve(self, query: str) -> list[dict]:
+    def retrieve(self, query: str, hybrid: bool = True) -> list[dict]:
         """Embed the query and fetch the top-k closest document chunks."""
         query_embedding = self.embedder.embed_query(query)
+        if hybrid:
+            return self.vector_store.hybrid_search(
+                query_text=query,
+                query_embedding=query_embedding,
+                top_k=self.top_k,
+            )
         return self.vector_store.similarity_search(query_embedding, top_k=self.top_k)
 
     def generate(self, question: str, context_docs: list[dict]) -> str:
@@ -85,9 +81,7 @@ class RAGChain:
         context_blocks = []
         for i, doc in enumerate(context_docs, 1):
             source = doc.get("source", "unknown")
-            context_blocks.append(
-                f"[{i}] Source: {source}\n{doc['content']}"
-            )
+            context_blocks.append(f"[{i}] Source: {source}\n{doc['content']}")
         context = "\n\n".join(context_blocks)
 
         prompt = _USER_TEMPLATE.format(context=context, question=question)
@@ -99,21 +93,9 @@ class RAGChain:
 
     # ── Public interface ──────────────────────────────────────────────────────
 
-    def ask(self, question: str) -> dict:
-        """
-        Run the full RAG pipeline for a single question.
-
-        Args:
-            question: Natural language question from the user.
-
-        Returns:
-            Dict with keys:
-                question    — the original question
-                answer      — Gemini's grounded answer
-                sources     — list of {id, source, distance} for each retrieved chunk
-                context_docs — full retrieved chunk objects (for inspection/debugging)
-        """
-        docs = self.retrieve(question)
+    def ask(self, question: str, hybrid: bool = True) -> dict:
+        """Run the full RAG pipeline for a single question."""
+        docs = self.retrieve(question, hybrid=hybrid)
         answer = self.generate(question, docs)
         return {
             "question": question,
@@ -122,7 +104,7 @@ class RAGChain:
                 {
                     "id": d["id"],
                     "source": d["source"],
-                    "distance": round(d["distance"], 6),
+                    "score": d.get("rrf_score", d.get("distance", 0.0)),
                 }
                 for d in docs
             ],
