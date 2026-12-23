@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.retrieval_mode import chunk_text, cosine_similarity, select_search_mode  # noqa: E402
+from src.retrieval_mode import chunk_text, cosine_similarity, select_search_mode
 
 
 def test_select_search_mode_fallback() -> None:
